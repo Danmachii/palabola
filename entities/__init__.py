@@ -1,6 +1,6 @@
-from .gawang import Gawang
-from .pemain import Pemain
-from .bola import Bola
+from .bola import Ball
 from .bot_ai import BotAI
+from .gawang import Goal
+from .pemain import Player
 
-__all__ = ["Gawang", "Pemain", "Bola", "BotAI"]
+__all__ = ["Goal", "Player", "Ball", "BotAI"]

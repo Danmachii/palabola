@@ -3,17 +3,21 @@ __pycache__/
 *.py[cod]
 *$py.class
 
-# Virtual Environment
+# Virtual environments
 .venv/
 venv/
 ENV/
 env/
 
-# IDE & Editor files
+# Local runtime stats/scores
+high_score.json
+match_stats.json
+
+# IDE & editor files
 .vscode/
 .idea/
 *.sublime-project
 *.sublime-workspace
 
-# Logs and databases
+# Logs
 *.log

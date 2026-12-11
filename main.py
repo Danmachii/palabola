@@ -1,5 +1,10 @@
 from game import Game
 
-if __name__ == "__main__":
+
+def main() -> None:
     game = Game()
-    game.jalankan()
+    game.run()
+
+
+if __name__ == "__main__":
+    main()

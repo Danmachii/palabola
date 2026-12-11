@@ -1,139 +1,184 @@
 import sys
 import pygame
-from config import LEBAR, TINGGI, FPS, BIRU_P1, BIRU_TUA, MERAH_P2, MERAH_TUA, LEBAR_GAWANG
-from entities import Gawang, Pemain, Bola, BotAI
-from physics import tabrakan_pemain, tabrakan_pemain_dengan_bola
+from config import (
+    COLOR_P1_BLUE,
+    COLOR_P1_DARK,
+    COLOR_P2_DARK,
+    COLOR_P2_RED,
+    FPS,
+    GOAL_PAUSE_DURATION,
+    GOAL_WIDTH,
+    MATCH_DURATION,
+    SCREEN_HEIGHT,
+    SCREEN_WIDTH,
+    WINDOW_TITLE,
+)
+from entities import Ball, BotAI, Goal, Player
+from physics import resolve_player_ball_collision, resolve_player_collision
 from renderer import Renderer
+from sound import SoundManager
 
 
 class Game:
     def __init__(self) -> None:
+        pygame.mixer.pre_init(22050, -16, 1, 512)
         pygame.init()
-        self.layar: pygame.Surface = pygame.display.set_mode((LEBAR, TINGGI))
-        pygame.display.set_caption("Head Soccer 2D - Pygame (Tekan TAB untuk Toggle AI)")
-        self.jam: pygame.time.Clock = pygame.time.Clock()
+        self.screen: pygame.Surface = pygame.display.set_mode((SCREEN_WIDTH, SCREEN_HEIGHT))
+        pygame.display.set_caption(WINDOW_TITLE)
+        self.clock: pygame.time.Clock = pygame.time.Clock()
 
-        self.p1: Pemain = Pemain(220, BIRU_P1, BIRU_TUA, menghadap_kanan=True, adalah_bot=False)
-        self.p2: Pemain = Pemain(LEBAR - 220, MERAH_P2, MERAH_TUA, menghadap_kanan=False, adalah_bot=True)
-        self.bot_ai: BotAI = BotAI(self.p2)
-        self.bola: Bola = Bola()
-        self.gawang_kiri: Gawang = Gawang(0, di_kiri=True)
-        self.gawang_kanan: Gawang = Gawang(LEBAR - LEBAR_GAWANG, di_kiri=False)
-        self.renderer: Renderer = Renderer(self.layar)
+        self.player_one: Player = Player(220, COLOR_P1_BLUE, COLOR_P1_DARK, is_facing_right=True, is_bot=False)
+        self.player_two: Player = Player(
+            SCREEN_WIDTH - 220,
+            COLOR_P2_RED,
+            COLOR_P2_DARK,
+            is_facing_right=False,
+            is_bot=True,
+        )
+        self.bot_ai: BotAI = BotAI(self.player_two)
+        self.ball: Ball = Ball()
+        self.left_goal: Goal = Goal(0, is_left=True)
+        self.right_goal: Goal = Goal(SCREEN_WIDTH - GOAL_WIDTH, is_left=False)
+        self.renderer: Renderer = Renderer(self.screen)
+        self.sound: SoundManager = SoundManager()
 
-        self.skor_p1: int = 0
-        self.skor_p2: int = 0
-        self.sisa_waktu: float = 60.0
-        self.status: str = "MAIN"
-        self.timer_jeda_gol: float = 0.0
-        self.pencetak_terakhir: str = ""
+        self.score_p1: int = 0
+        self.score_p2: int = 0
+        self.time_remaining: float = MATCH_DURATION
+        self.state: str = "menu"
+        self.goal_pause_timer: float = 0.0
+        self.last_scorer: str = ""
+        self.is_running: bool = True
 
-        self.mulai_ulang()
+        self.reset_positions()
 
-    def mulai_ulang(self) -> None:
-        self.skor_p1 = 0
-        self.skor_p2 = 0
-        self.sisa_waktu = 60.0
-        self.status = "MAIN"
-        self.timer_jeda_gol = 0.0
-        self.pencetak_terakhir = ""
-        self.p1.reset()
-        self.p2.reset()
-        self.bola.reset()
+    def reset_positions(self) -> None:
+        self.player_one.reset()
+        self.player_two.reset()
+        self.ball.reset()
 
-    def proses_input(self) -> None:
+    def start_match(self) -> None:
+        self.score_p1 = 0
+        self.score_p2 = 0
+        self.time_remaining = MATCH_DURATION
+        self.state = "playing"
+        self.goal_pause_timer = 0.0
+        self.last_scorer = ""
+        self.reset_positions()
+        self.sound.play_whistle()
+
+    def process_input(self) -> None:
         for event in pygame.event.get():
             if event.type == pygame.QUIT:
                 pygame.quit()
                 sys.exit()
 
             if event.type == pygame.KEYDOWN:
-                if event.key == pygame.K_TAB:
-                    self.p2.adalah_bot = not self.p2.adalah_bot
+                if event.key == pygame.K_m:
+                    self.sound.toggle_mute()
+                elif event.key == pygame.K_TAB:
+                    self.player_two.is_bot = not self.player_two.is_bot
 
-                if self.status == "MAIN":
-                    if event.key == pygame.K_w:
-                        self.p1.lompat()
-                    if event.key == pygame.K_s:
-                        self.p1.tendang()
+                if self.state == "menu":
+                    if event.key in (pygame.K_RETURN, pygame.K_SPACE):
+                        self.start_match()
 
-                    if not self.p2.adalah_bot:
+                elif self.state == "playing":
+                    if event.key in (pygame.K_p, pygame.K_ESCAPE):
+                        self.state = "paused"
+                    elif event.key == pygame.K_w:
+                        self.player_one.jump()
+                    elif event.key == pygame.K_s:
+                        self.player_one.kick()
+                    elif not self.player_two.is_bot:
                         if event.key == pygame.K_UP:
-                            self.p2.lompat()
-                        if event.key == pygame.K_DOWN:
-                            self.p2.tendang()
+                            self.player_two.jump()
+                        elif event.key == pygame.K_DOWN:
+                            self.player_two.kick()
 
-                elif self.status == "SELESAI":
+                elif self.state == "paused":
+                    if event.key in (pygame.K_p, pygame.K_ESCAPE):
+                        self.state = "playing"
+                    elif event.key == pygame.K_r:
+                        self.start_match()
+
+                elif self.state == "game_over":
                     if event.key == pygame.K_r:
-                        self.mulai_ulang()
+                        self.start_match()
+                    elif event.key == pygame.K_ESCAPE:
+                        self.reset_positions()
+                        self.state = "menu"
 
-        if self.status == "MAIN":
-            tombol = pygame.key.get_pressed()
+        if self.state == "playing":
+            keys = pygame.key.get_pressed()
 
-            self.p1.berhenti()
-            if tombol[pygame.K_a]:
-                self.p1.gerak_kiri()
-            if tombol[pygame.K_d]:
-                self.p1.gerak_kanan()
+            self.player_one.stop()
+            if keys[pygame.K_a]:
+                self.player_one.move_left()
+            if keys[pygame.K_d]:
+                self.player_one.move_right()
 
-            if not self.p2.adalah_bot:
-                self.p2.berhenti()
-                if tombol[pygame.K_LEFT]:
-                    self.p2.gerak_kiri()
-                if tombol[pygame.K_RIGHT]:
-                    self.p2.gerak_kanan()
+            if not self.player_two.is_bot:
+                self.player_two.stop()
+                if keys[pygame.K_LEFT]:
+                    self.player_two.move_left()
+                if keys[pygame.K_RIGHT]:
+                    self.player_two.move_right()
             else:
-                self.bot_ai.update(self.bola)
+                self.bot_ai.update(self.ball)
 
-    def update(self, selisih_waktu: float) -> None:
-        if self.status == "MAIN":
-            self.sisa_waktu -= selisih_waktu
-            if self.sisa_waktu <= 0:
-                self.sisa_waktu = 0.0
-                self.status = "SELESAI"
+    def _trigger_ball_contact_sound(self, contact_type: str | None) -> None:
+        if contact_type == "kick":
+            self.sound.play_kick()
+        elif contact_type == "header":
+            self.sound.play_header()
+
+    def update(self, delta_time: float) -> None:
+        if self.state == "playing":
+            self.time_remaining -= delta_time
+            if self.time_remaining <= 0:
+                self.time_remaining = 0.0
+                self.state = "game_over"
+                self.sound.play_game_over()
                 return
 
-            self.p1.update()
-            self.p2.update()
-            tabrakan_pemain(self.p1, self.p2)
+            self.player_one.update()
+            self.player_two.update()
+            resolve_player_collision(self.player_one, self.player_two)
 
-            self.bola.update()
-            tabrakan_pemain_dengan_bola(self.p1, self.bola)
-            tabrakan_pemain_dengan_bola(self.p2, self.bola)
+            if self.ball.update():
+                self.sound.play_bounce()
 
-            if self.bola.cek_tabrakan_gawang(self.gawang_kiri):
-                self.skor_p2 += 1
-                self.pencetak_terakhir = "PLAYER 2 (MERAH)"
-                self.status = "GOL"
-                self.timer_jeda_gol = 1.5
+            self._trigger_ball_contact_sound(resolve_player_ball_collision(self.player_one, self.ball))
+            self._trigger_ball_contact_sound(resolve_player_ball_collision(self.player_two, self.ball))
 
-            elif self.bola.cek_tabrakan_gawang(self.gawang_kanan):
-                self.skor_p1 += 1
-                self.pencetak_terakhir = "PLAYER 1 (BIRU)"
-                self.status = "GOL"
-                self.timer_jeda_gol = 1.5
+            if self.left_goal.resolve_post_collision(self.ball) or self.right_goal.resolve_post_collision(self.ball):
+                self.sound.play_bounce()
 
-        elif self.status == "GOL":
-            self.bola.update()
-            self.timer_jeda_gol -= selisih_waktu
-            if self.timer_jeda_gol <= 0:
-                self.p1.reset()
-                self.p2.reset()
-                self.bola.reset()
-                self.status = "MAIN"
+            if self.left_goal.is_goal_scored(self.ball):
+                self.score_p2 += 1
+                self.last_scorer = "PLAYER 2 (MERAH)"
+                self.state = "goal"
+                self.goal_pause_timer = GOAL_PAUSE_DURATION
+                self.sound.play_goal()
+            elif self.right_goal.is_goal_scored(self.ball):
+                self.score_p1 += 1
+                self.last_scorer = "PLAYER 1 (BIRU)"
+                self.state = "goal"
+                self.goal_pause_timer = GOAL_PAUSE_DURATION
+                self.sound.play_goal()
 
-    def jalankan(self) -> None:
-        while True:
-            selisih_waktu = self.jam.tick(FPS) / 1000
-            self.proses_input()
-            self.update(selisih_waktu)
+        elif self.state == "goal":
+            self.ball.update()
+            self.goal_pause_timer -= delta_time
+            if self.goal_pause_timer <= 0:
+                self.reset_positions()
+                self.state = "playing"
+                self.sound.play_whistle()
 
-            self.renderer.gambar_latar()
-            self.p1.gambar(self.layar)
-            self.p2.gambar(self.layar)
-            self.bola.gambar(self.layar)
-            self.gawang_kiri.gambar(self.layar)
-            self.gawang_kanan.gambar(self.layar)
-            self.renderer.gambar_ui(self)
-
-            pygame.display.flip()
+    def run(self) -> None:
+        while self.is_running:
+            delta_time = self.clock.tick(FPS) / 1000.0
+            self.process_input()
+            self.update(delta_time)
+            self.renderer.render(self)

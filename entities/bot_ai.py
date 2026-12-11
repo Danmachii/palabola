@@ -1,76 +1,72 @@
 from __future__ import annotations
 import random
 from typing import TYPE_CHECKING
-from config import LEBAR, TANAH_Y, GRAVITASI_BOLA, PANTUL_BOLA, LEBAR_GAWANG
+from config import BALL_BOUNCE, BALL_GRAVITY, GOAL_WIDTH, GROUND_Y, SCREEN_WIDTH
 
 if TYPE_CHECKING:
-    from .pemain import Pemain
-    from .bola import Bola
+    from .bola import Ball
+    from .pemain import Player
 
 
 class BotAI:
-    def __init__(self, bot: Pemain) -> None:
-        self.bot: Pemain = bot
+    def __init__(self, bot: Player) -> None:
+        self.bot: Player = bot
 
-    def prediksi_bola_x(self, bola: Bola) -> float:
-        prediksi_x = bola.x
-        prediksi_y = bola.y
-        prediksi_kec_x = bola.kecepatan_x
-        prediksi_kec_y = bola.kecepatan_y
+    def predict_ball_landing_x(self, ball: Ball) -> float:
+        sim_x = ball.x
+        sim_y = ball.y
+        sim_vx = ball.vel_x
+        sim_vy = ball.vel_y
 
-        # Simulasikan gerakan bola beberapa frame ke depan
         for _ in range(90):
-            prediksi_kec_y += GRAVITASI_BOLA
-            prediksi_x += prediksi_kec_x
-            prediksi_y += prediksi_kec_y
+            sim_vy += BALL_GRAVITY
+            sim_x += sim_vx
+            sim_y += sim_vy
 
-            if prediksi_x < LEBAR_GAWANG + bola.radius:
-                prediksi_x = LEBAR_GAWANG + bola.radius
-                prediksi_kec_x = -prediksi_kec_x * PANTUL_BOLA
-            elif prediksi_x > LEBAR - LEBAR_GAWANG - bola.radius:
-                prediksi_x = LEBAR - LEBAR_GAWANG - bola.radius
-                prediksi_kec_x = -prediksi_kec_x * PANTUL_BOLA
+            if sim_x < GOAL_WIDTH + ball.radius:
+                sim_x = float(GOAL_WIDTH + ball.radius)
+                sim_vx = -sim_vx * BALL_BOUNCE
+            elif sim_x > SCREEN_WIDTH - GOAL_WIDTH - ball.radius:
+                sim_x = float(SCREEN_WIDTH - GOAL_WIDTH - ball.radius)
+                sim_vx = -sim_vx * BALL_BOUNCE
 
-            if prediksi_y >= TANAH_Y - self.bot.radius:
+            if sim_y >= GROUND_Y - self.bot.radius:
                 break
-        return prediksi_x
+        return sim_x
 
-    def update(self, bola: Bola) -> None:
-        self.bot.berhenti()
+    def update(self, ball: Ball) -> None:
+        self.bot.stop()
 
-        perkiraan_x = self.prediksi_bola_x(bola)
-        jarak_x = bola.x - self.bot.x
-        jarak_y = bola.y - self.bot.y
-        posisi_bertahan_x = LEBAR - LEBAR_GAWANG - 65
+        predicted_x = self.predict_ball_landing_x(ball)
+        dx = ball.x - self.bot.x
+        dy = ball.y - self.bot.y
+        defend_x = SCREEN_WIDTH - GOAL_WIDTH - 65
 
-        # Bot mundur ke belakang jika bola masih di wilayah kiri
-        if bola.x < LEBAR * 0.45 and bola.kecepatan_x < 3:
-            target_x = posisi_bertahan_x
+        if ball.x < SCREEN_WIDTH * 0.45 and ball.vel_x < 3:
+            target_x = float(defend_x)
             if abs(self.bot.x - target_x) > 12:
                 if self.bot.x < target_x:
-                    self.bot.gerak_kanan()
+                    self.bot.move_right()
                 else:
-                    self.bot.gerak_kiri()
+                    self.bot.move_left()
         else:
-            # Berdiri di kanan titik jatuh bola agar bisa menendang ke gawang kiri
-            target_x = perkiraan_x + 28
-            target_x = min(max(target_x, LEBAR * 0.35), LEBAR - LEBAR_GAWANG - 25)
+            # Stay slightly right of the landing spot to strike toward the left goal
+            target_x = min(max(predicted_x + 28, SCREEN_WIDTH * 0.35), SCREEN_WIDTH - GOAL_WIDTH - 25)
 
-            # Batasi agar bot tidak bergetar saat mendekati target
             if abs(self.bot.x - target_x) > 14:
                 if self.bot.x < target_x:
-                    self.bot.gerak_kanan()
+                    self.bot.move_right()
                 else:
-                    self.bot.gerak_kiri()
+                    self.bot.move_left()
 
-            if -130 < jarak_x < 45 and bola.y < TANAH_Y - 85 and bola.kecepatan_y > -4:
+            if -130 < dx < 45 and ball.y < GROUND_Y - 85 and ball.vel_y > -4:
                 if random.random() < 0.25:
-                    self.bot.lompat()
+                    self.bot.jump()
 
-            # Bola berada di belakang bot, lompat untuk menyapu bola
-            if bola.x > self.bot.x + 10 and self.bot.di_tanah:
-                self.bot.lompat()
+            # Jump to clear the ball when it slips behind the bot
+            if ball.x > self.bot.x + 10 and self.bot.is_on_ground:
+                self.bot.jump()
 
-        if -75 < jarak_x < 10 and abs(jarak_y) < 55:
+        if -75 < dx < 10 and abs(dy) < 55:
             if random.random() < 0.45:
-                self.bot.tendang()
+                self.bot.kick()
